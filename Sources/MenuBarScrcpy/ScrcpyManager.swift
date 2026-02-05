@@ -19,6 +19,9 @@ class ScrcpyManager: ObservableObject {
     private var adbPath: String?
     private var scrcpyServerPath: String?
     
+    @Published var availableEmulators: [String] = []
+    private let emulatorPath = NSString(string: "~/Library/Android/sdk/emulator/emulator").expandingTildeInPath
+    
     init() {
         detectPaths()
     }
@@ -197,6 +200,7 @@ extension ScrcpyManager {
     func scanDevices() {
         guard let adbPath = adbPath else { return }
         
+        // existing adb scan
         let task = Process()
         task.executableURL = URL(fileURLWithPath: adbPath)
         task.arguments = ["devices", "-l"]
@@ -226,6 +230,62 @@ extension ScrcpyManager {
             }
         } catch {
             print("Failed to scan: \(error)")
+        }
+    }
+    
+    func listAVDs() {
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: emulatorPath)
+        task.arguments = ["-list-avds"]
+        
+        var env = ProcessInfo.processInfo.environment
+        let sdkPath = NSString(string: "~/Library/Android/sdk").expandingTildeInPath
+        env["ANDROID_HOME"] = sdkPath
+        env["ANDROID_SDK_ROOT"] = sdkPath
+        task.environment = env
+        
+        let pipe = Pipe()
+        task.standardOutput = pipe
+        
+        do {
+            try task.run()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            if let output = String(data: data, encoding: .utf8) {
+                let avds = output.split(separator: "\n").map { String($0) }.filter { !$0.isEmpty }
+                DispatchQueue.main.async { [weak self] in
+                    self?.availableEmulators = avds
+                    self?.outputLog.append("Found emulators: \(avds)\n")
+                }
+            }
+        } catch {
+            print("Failed to list AVDs: \(error)")
+        }
+    }
+    
+    func launchEmulator(avdName: String) {
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: emulatorPath)
+        task.arguments = ["-avd", avdName]
+        
+        var env = ProcessInfo.processInfo.environment
+        let sdkPath = NSString(string: "~/Library/Android/sdk").expandingTildeInPath
+        env["ANDROID_HOME"] = sdkPath
+        env["ANDROID_SDK_ROOT"] = sdkPath
+        task.environment = env
+        
+        // Detach? Or just run. User request: "dont show the terminal"
+        // Process() by default does not show terminal.
+        // We probably don't want to wait for it.
+        
+        do {
+            try task.run()
+            DispatchQueue.main.async { [weak self] in
+                self?.outputLog.append("Launched emulator: \(avdName)\n")
+            }
+        } catch {
+            DispatchQueue.main.async { [weak self] in
+                self?.errorMessage = "Failed to launch emulator: \(error.localizedDescription)"
+            }
         }
     }
 }

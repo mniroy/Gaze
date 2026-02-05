@@ -5,6 +5,7 @@ struct SavedDevice: Identifiable, Codable, Hashable {
     var id = UUID()
     var name: String
     var ipAddress: String // IP or Serial
+    var avdName: String?
 }
 
 class DeviceStore: ObservableObject {
@@ -21,7 +22,14 @@ class DeviceStore: ObservableObject {
     }
     
     func addDevice(name: String, ip: String) {
-        let device = SavedDevice(name: name, ipAddress: ip)
+        let device = SavedDevice(name: name, ipAddress: ip, avdName: nil)
+        devices.append(device)
+    }
+    
+    func addEmulator(name: String, avdName: String) {
+        // For emulators, we might not know the IP/Serial yet.
+        // We use a placeholder or the avdName itself as a marker.
+        let device = SavedDevice(name: name, ipAddress: "Emulator", avdName: avdName)
         devices.append(device)
     }
     

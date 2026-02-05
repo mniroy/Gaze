@@ -25,7 +25,7 @@ struct ContentView: View {
             Color("Background").opacity(0.1).background(.ultraThinMaterial)
             
             if showSettings {
-                SettingsView(store: deviceStore, showSettings: $showSettings)
+                SettingsView(store: deviceStore, manager: manager, showSettings: $showSettings)
                     .transition(.move(edge: .trailing))
             } else {
                 MainListView(manager: manager, store: deviceStore, showSettings: $showSettings)
@@ -122,16 +122,26 @@ struct DeviceRow: View {
                 if isRunningThisDevice {
                     manager.stopScrcpy()
                 } else {
-                    manager.runScrcpy(wireless: true, phoneIP: device.ipAddress)
+                    if let avd = device.avdName {
+                        manager.launchEmulator(avdName: avd)
+                    } else {
+                        manager.runScrcpy(wireless: true, phoneIP: device.ipAddress)
+                    }
                 }
             }) {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(device.name)
                             .font(.system(size: 14, weight: .medium))
-                        Text(device.ipAddress)
-                            .font(.caption2)
-                            .foregroundColor(.secondary)
+                        if let avd = device.avdName {
+                             Text("Emulator: \(avd)")
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+                        } else {
+                            Text(device.ipAddress)
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+                        }
                     }
                     Spacer()
                     
@@ -192,11 +202,16 @@ struct ControlButton: View {
 
 struct SettingsView: View {
     @ObservedObject var store: DeviceStore
+    @ObservedObject var manager: ScrcpyManager
     @Binding var showSettings: Bool
     
     @State private var newName = ""
     @State private var newIP = ""
     @State private var isAddingDevice = false
+    
+    // 0: Manual IP, 1: Emulator
+    @State private var addType = 0
+    @State private var selectedAVD = ""
     
     var body: some View {
         VStack(spacing: 0) {
@@ -247,24 +262,66 @@ struct SettingsView: View {
                         
                         if isAddingDevice {
                             VStack(spacing: 8) {
-                                TextField("Name (e.g. Pixel 6)", text: $newName)
-                                    .textFieldStyle(PlainTextFieldStyle())
-                                    .padding(6)
-                                    .background(Color.white.opacity(0.1))
-                                    .cornerRadius(4)
+                                Picker("Type", selection: $addType) {
+                                    Text("Manual IP").tag(0)
+                                    Text("Emulator").tag(1)
+                                }
+                                .pickerStyle(.segmented)
+                                .padding(.bottom, 4)
                                 
-                                TextField("IP (e.g. 192.168.1.50)", text: $newIP)
-                                    .textFieldStyle(PlainTextFieldStyle())
-                                    .padding(6)
-                                    .background(Color.white.opacity(0.1))
-                                    .cornerRadius(4)
+                                if addType == 0 {
+                                    TextField("Name (e.g. Pixel 6)", text: $newName)
+                                        .textFieldStyle(PlainTextFieldStyle())
+                                        .padding(6)
+                                        .background(Color.white.opacity(0.1))
+                                        .cornerRadius(4)
+                                    
+                                    TextField("IP (e.g. 192.168.1.50)", text: $newIP)
+                                        .textFieldStyle(PlainTextFieldStyle())
+                                        .padding(6)
+                                        .background(Color.white.opacity(0.1))
+                                        .cornerRadius(4)
+                                } else {
+                                    if manager.availableEmulators.isEmpty {
+                                        Text("No Emulators Found")
+                                            .font(.caption2)
+                                            .foregroundColor(.secondary)
+                                        Button("Refresh AVDs") {
+                                            manager.listAVDs()
+                                        }
+                                        .font(.caption2)
+                                    } else {
+                                        Picker("Select AVD", selection: $selectedAVD) {
+                                            Text("Select AVD").tag("")
+                                            ForEach(manager.availableEmulators, id: \.self) { avd in
+                                                Text(avd).tag(avd)
+                                            }
+                                        }
+                                        .labelsHidden()
+                                        
+                                        TextField("Display Name", text: $newName)
+                                            .textFieldStyle(PlainTextFieldStyle())
+                                            .padding(6)
+                                            .background(Color.white.opacity(0.1))
+                                            .cornerRadius(4)
+                                    }
+                                }
                                 
                                 Button(action: {
-                                    if !newName.isEmpty && !newIP.isEmpty {
-                                        store.addDevice(name: newName, ip: newIP)
-                                        newName = ""
-                                        newIP = ""
-                                        withAnimation { isAddingDevice = false }
+                                    if addType == 0 {
+                                        if !newName.isEmpty && !newIP.isEmpty {
+                                            store.addDevice(name: newName, ip: newIP)
+                                            newName = ""
+                                            newIP = ""
+                                            withAnimation { isAddingDevice = false }
+                                        }
+                                    } else {
+                                        if !newName.isEmpty && !selectedAVD.isEmpty {
+                                            store.addEmulator(name: newName, avdName: selectedAVD)
+                                            newName = ""
+                                            selectedAVD = ""
+                                            withAnimation { isAddingDevice = false }
+                                        }
                                     }
                                 }) {
                                     Text("Add Device")
@@ -276,10 +333,16 @@ struct SettingsView: View {
                                         .cornerRadius(6)
                                 }
                                 .buttonStyle(.plain)
-                                .disabled(newName.isEmpty || newIP.isEmpty)
+                                .disabled((addType == 0 && (newName.isEmpty || newIP.isEmpty)) ||
+                                          (addType == 1 && (newName.isEmpty || selectedAVD.isEmpty)))
                             }
                             .padding(.top, 4)
                             .transition(.opacity.combined(with: .move(edge: .top)))
+                            .onAppear {
+                                if manager.availableEmulators.isEmpty {
+                                    manager.listAVDs()
+                                }
+                            }
                         }
                     }
                     .padding()
