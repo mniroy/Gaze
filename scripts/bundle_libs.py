@@ -52,34 +52,73 @@ def find_scrcpy_server(scrcpy_bin_path):
             return p
     return None
 
+COMMON_LIB_DIRS = [
+    "/opt/homebrew/lib",
+    "/usr/local/lib"
+]
+
+def get_rpaths(binary_path):
+    result = subprocess.run(["otool", "-l", binary_path], capture_output=True, text=True)
+    lines = result.stdout.splitlines()
+    rpaths = []
+    for i, line in enumerate(lines):
+        if line.strip() == "cmd LC_RPATH":
+            for j in range(i + 1, min(i + 6, len(lines))):
+                s = lines[j].strip()
+                if s.startswith("path "):
+                    rpaths.append(s.split()[1])
+                    break
+    return rpaths
+
+def resolve_at_dependency(dep_path, owner_binary, rpaths):
+    if dep_path.startswith("@loader_path/"):
+        rel = dep_path[len("@loader_path/"):]
+        candidate = os.path.normpath(os.path.join(os.path.dirname(owner_binary), rel))
+        if os.path.exists(candidate):
+            return candidate
+    if dep_path.startswith("@rpath/"):
+        rel = dep_path[len("@rpath/"):]
+        for rp in rpaths + COMMON_LIB_DIRS:
+            candidate = os.path.normpath(os.path.join(rp, rel))
+            if os.path.exists(candidate):
+                return candidate
+    # Fallback: search by basename in common Homebrew lib dirs
+    basename = os.path.basename(dep_path)
+    for lib_dir in COMMON_LIB_DIRS:
+        candidate = os.path.join(lib_dir, basename)
+        if os.path.exists(candidate):
+            return candidate
+    return None
+
 def get_dependencies(binary_path):
     # Run otool -L
     result = subprocess.run(["otool", "-L", binary_path], capture_output=True, text=True)
     lines = result.stdout.strip().split("\n")
+    rpaths = get_rpaths(binary_path)
     deps = []
     # Skip first line (it says "binary_path:")
     for line in lines[1:]:
         parts = line.strip().split()
-        if not parts: continue
+        if not parts:
+            continue
         path = parts[0]
         # Skip system libs
         if path.startswith("/usr/lib") or path.startswith("/System"):
             continue
-        # Skip @rpath or internal ones if they manage themselves (but we might need to fix them)
+        if path.startswith("@executable_path/../Frameworks/"):
+            continue
         if path.startswith("@"):
-             # Sometimes libs use @rpath/libfoo.dylib. We usually need to resolve this.
-             # For simplicity, we ignore them or try to resolve if they are from brew.
-             continue
-        deps.append(path)
+            resolved = resolve_at_dependency(path, binary_path, rpaths)
+            if resolved:
+                deps.append((path, resolved))
+            continue
+        deps.append((path, path))
     return deps
 
 def copy_and_patch(binary, target_dir, is_main_binary=False):
     dest = os.path.join(target_dir, os.path.basename(binary))
-    if not os.path.exists(dest): # Avoid re-copying if already there? 
-        # Actually always copy to be safe
-        shutil.copy2(binary, dest)
-        os.chmod(dest, 0o755)
-    
+    shutil.copy2(binary, dest)
+    os.chmod(dest, 0o755)
     return dest
 
 def fix_dylib_paths(target_file, copied_libs_map):
@@ -89,10 +128,10 @@ def fix_dylib_paths(target_file, copied_libs_map):
     # Get current deps
     deps = get_dependencies(target_file)
     
-    for dep in deps:
-        if dep in copied_libs_map:
-            new_path = "@executable_path/../Frameworks/" + copied_libs_map[dep]
-            cmd = ["install_name_tool", "-change", dep, new_path, target_file]
+    for raw_dep, _ in deps:
+        if raw_dep in copied_libs_map:
+            new_path = "@executable_path/../Frameworks/" + copied_libs_map[raw_dep]
+            cmd = ["install_name_tool", "-change", raw_dep, new_path, target_file]
             subprocess.run(cmd, check=True)
             
     # If it is a dylib, it might have an ID we should change?
@@ -144,31 +183,31 @@ def main():
     processed = set()
     queue = [dest_scrcpy] # We only care about scrcpy deps. adb is usually static or system linked.
     
-    # Map original absolute path -> filename in Frameworks
-    libs_map = {} 
-    
+    # Map original load-command path -> filename in Frameworks
+    libs_map = {}
+
     while queue:
         current_file = queue.pop(0)
         if current_file in processed:
             continue
         processed.add(current_file)
-        
+
         deps = get_dependencies(current_file)
-        for dep in deps:
-            if dep not in libs_map:
-                # It is a new library to bundle
-                if not os.path.exists(dep):
-                    print(f"Warning: Dependency {dep} not found. Skipping.")
+        for raw_dep, resolved_dep in deps:
+            if raw_dep not in libs_map:
+                if not os.path.exists(resolved_dep):
+                    print(f"Warning: Dependency {resolved_dep} not found. Skipping.")
                     continue
-                
-                print(f"Bundling {dep}...")
-                shutil.copy2(dep, FRAMEWORKS_DIR)
-                lib_name = os.path.basename(dep)
+
+                lib_name = os.path.basename(resolved_dep)
                 dest_lib = os.path.join(FRAMEWORKS_DIR, lib_name)
-                os.chmod(dest_lib, 0o755)
-                
-                libs_map[dep] = lib_name
-                queue.append(dest_lib)
+                if not os.path.exists(dest_lib):
+                    print(f"Bundling {resolved_dep}...")
+                    shutil.copy2(resolved_dep, dest_lib)
+                    os.chmod(dest_lib, 0o755)
+                    queue.append(dest_lib)
+
+                libs_map[raw_dep] = lib_name
     
     # 4. Patch everything
     print("Patching binaries and libraries...")

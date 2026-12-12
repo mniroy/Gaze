@@ -4,12 +4,12 @@ Gaze is a minimalist macOS menu bar application for mirroring and controlling yo
 
 ## Features
 
-- **Menu Bar Intergration**: lives quietly in your menu bar.
-- **Wireless Mirroring**: easily connect to devices over TCP/IP.
-- **Device Management**: save commonly used devices (IP/Serial) for one-click access.
-- **Quick Controls**: access Power, Home, Back, and Volume controls directly from the device list.
-- **Minimalist Window**: mirroring window is borderless and stays on top of other windows.
-- **Portable**: the application bundles specifically patched versions of `scrcpy` and `adb`, allowing it to run on Macs without Homebrew dependencies.
+- **Menu Bar Integration**: lives quietly in your menu bar.
+- **Wireless Mirroring**: connect over TCP/IP, pair Android 11+ Wireless Debugging devices (`adb pair`), and auto-discover devices via mDNS.
+- **Device Management**: save, edit (for dynamic wireless ports), and launch devices with one click.
+- **Quick Controls**: access Power, Home, Back, and Volume controls directly from the active device row.
+- **Always-on-Top Window**: mirroring window stays on top of other windows, with configurable wireless quality presets.
+- **Portable**: the application bundles `scrcpy` and `adb`, allowing it to run on Macs without Homebrew dependencies.
 
 ## Installation
 
@@ -17,7 +17,7 @@ Gaze is a minimalist macOS menu bar application for mirroring and controlling yo
 
 Requirements:
 - macOS 13.0+
-- Xcode 14+ (for Swift 5.7+)
+- Xcode 16+ (for Swift 6.2+)
 - Python 3 (for bundling script)
 - Homebrew (to fetch initial dependencies for bundling)
 
@@ -51,8 +51,9 @@ Requirements:
 6. Click the **Play** button next to your saved device in the list to start mirroring.
 7. Click the **Stop** button or the stop icon to end the session.
 
-### Moving the Window
-The mirroring window is borderless. To move it, **Cmd + Click & Drag** anywhere on the window.
+### Wireless Debugging & Pairing
+- **Android 11+ Wireless Debugging**: Open **Settings > Pair Wireless Debugging**, enter the pairing `IP:Port` and 6-digit code shown on your device, then connect using the discovered mDNS device or save the `IP:Port`.
+- **USB to Wireless**: Connect via USB once and click the Wi-Fi icon next to the discovered USB device (or **Auto TCP/IP**) to enable `adb tcpip 5555`.
 
 ## Credits
 
